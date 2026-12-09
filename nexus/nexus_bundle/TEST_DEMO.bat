@@ -4,12 +4,17 @@ title NEXUS - MT5 DEMO SELF-TEST
 cd /d "%~dp0"
 
 set "PYCMD="
-python --version >nul 2>&1 && set "PYCMD=python"
-if not defined PYCMD (
-    py -3 --version >nul 2>&1 && set "PYCMD=py -3"
+rem MetaTrader5 only has builds for Python 3.10-3.14, so prefer a supported version
+for %%V in (3.13 3.12 3.11 3.14 3.10) do (
+    if not defined PYCMD (
+        py -%%V --version >nul 2>&1 && set "PYCMD=py -%%V"
+    )
 )
 if not defined PYCMD (
-    echo [ERROR] Python is not installed. Get Python 3.11+ 64-bit from https://www.python.org/downloads/
+    python -c "import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,14) else 1)" >nul 2>&1 && set "PYCMD=python"
+)
+if not defined PYCMD (
+    echo [ERROR] No Python 3.10-3.14 found. Get Python 3.12 64-bit from https://www.python.org/downloads/
     echo Tick "Add Python to PATH" during installation.
     pause
     exit /b 1

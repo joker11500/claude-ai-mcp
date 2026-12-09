@@ -8,14 +8,19 @@ echo   NEXUS SMART FACTORY // ONE-CLICK MT5 LAUNCHER
 echo ==============================================================
 
 set "PYCMD="
-python --version >nul 2>&1 && set "PYCMD=python"
+rem MetaTrader5 only has builds for Python 3.10-3.14, so prefer a supported version
+for %%V in (3.13 3.12 3.11 3.14 3.10) do (
+    if not defined PYCMD (
+        py -%%V --version >nul 2>&1 && set "PYCMD=py -%%V"
+    )
+)
 if not defined PYCMD (
-    py -3 --version >nul 2>&1 && set "PYCMD=py -3"
+    python -c "import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,14) else 1)" >nul 2>&1 && set "PYCMD=python"
 )
 
 if not defined PYCMD (
-    echo [ERROR] Python is not installed on this PC!
-    echo Please download Python 3.11+ 64-bit from https://www.python.org/downloads/
+    echo [ERROR] No Python 3.10-3.14 found - MetaTrader5 does not support newer versions yet
+    echo Please install Python 3.12 64-bit from https://www.python.org/downloads/
     echo IMPORTANT: Tick "Add Python to PATH" during installation.
     echo.
     echo Opening standalone dashboard in browser instead...
