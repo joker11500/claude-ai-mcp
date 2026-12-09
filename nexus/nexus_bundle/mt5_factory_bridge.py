@@ -140,11 +140,12 @@ def module_symbols() -> set:
     return {m["resolved"].upper() for m in STATE["modules"][:3]}
 
 
-def close_positions(symbol_filter=None, only_other=False) -> tuple:
+def close_positions(symbol_filter=None, only_other=False, magic_filter=None) -> tuple:
     """Close open MT5 positions.
 
     symbol_filter: close only this symbol.
     only_other:    close only positions whose symbol is NOT one of stage 1-3 symbols.
+    magic_filter:  close only positions with this magic number (used by the self-test).
     neither:       close everything.
     """
     if not ensure_mt5():
@@ -155,6 +156,8 @@ def close_positions(symbol_filter=None, only_other=False) -> tuple:
     if only_other:
         known = module_symbols()
         positions = [p for p in positions if p.symbol.upper() not in known]
+    if magic_filter is not None:
+        positions = [p for p in positions if p.magic == magic_filter]
 
     closed, failed = 0, 0
     for pos in positions:
