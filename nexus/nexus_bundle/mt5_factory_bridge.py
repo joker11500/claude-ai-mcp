@@ -2,9 +2,17 @@ import asyncio
 import json
 import os
 import socket
+import sys
 import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+# Windows consoles/pipes may use a legacy codepage (e.g. cp874 on Thai Windows): never crash on print
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(errors="replace")
+    except Exception:
+        pass
 
 try:
     import MetaTrader5 as mt5

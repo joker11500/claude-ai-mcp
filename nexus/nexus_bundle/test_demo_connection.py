@@ -10,6 +10,13 @@ import os
 import sys
 import time
 
+# Windows consoles/pipes may use a legacy codepage (e.g. cp874 on Thai Windows): never crash on print
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 REPORT = os.path.join(HERE, "test_report.txt")
