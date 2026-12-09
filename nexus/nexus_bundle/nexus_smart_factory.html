@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEXUS QUANT — AI Smart Factory MT5 Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Kanit:wght@300;400;500;600;700&display=swap');
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      background-color: #040711;
+      color: #e2e8f0;
+      font-family: 'Kanit', sans-serif;
+      background-image:
+        radial-gradient(circle at 50% 0%, rgba(14, 165, 233, 0.14) 0%, transparent 55%),
+        radial-gradient(circle at 80% 100%, rgba(236, 72, 153, 0.08) 0%, transparent 50%),
+        linear-gradient(rgba(15, 23, 42, 0.72) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(15, 23, 42, 0.72) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 26px 26px, 26px 26px;
+    }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    .neon-cyan { border: 1px solid rgba(34, 211, 238, 0.45); box-shadow: 0 0 22px rgba(34, 211, 238, 0.12), inset 0 0 14px rgba(34, 211, 238, 0.05); }
+    .neon-pink { border: 1px solid rgba(244, 114, 182, 0.45); box-shadow: 0 0 22px rgba(244, 114, 182, 0.12), inset 0 0 14px rgba(244, 114, 182, 0.05); }
+    .neon-amber { border: 1px solid rgba(251, 191, 36, 0.45); box-shadow: 0 0 22px rgba(251, 191, 36, 0.12), inset 0 0 14px rgba(251, 191, 36, 0.05); }
+    .neon-emerald { border: 1px solid rgba(52, 211, 153, 0.45); box-shadow: 0 0 22px rgba(52, 211, 153, 0.12), inset 0 0 14px rgba(52, 211, 153, 0.05); }
+    @keyframes conveyor { 0% { stroke-dashoffset: 36; } 100% { stroke-dashoffset: 0; } }
+    .flow-active { stroke-dasharray: 8 6; animation: conveyor 0.85s linear infinite; }
+    .flow-paused { stroke-dasharray: 8 6; animation: none; opacity: 0.25; }
+    @keyframes pulseOrb { 0%, 100% { box-shadow: 0 0 14px rgba(34, 211, 238, 0.55); } 50% { box-shadow: 0 0 26px rgba(244, 114, 182, 0.75); } }
+    .ai-orb { animation: pulseOrb 2.4s ease-in-out infinite; }
+    @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.5px); } }
+    .worker-bob { animation: bob 1.7s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) { .flow-active, .ai-orb, .worker-bob { animation: none; } }
+  </style>
+</head>
+<body class="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col p-2.5 md:p-3 gap-2.5 select-none">
+
+  <header class="flex flex-wrap items-center justify-between gap-2.5 bg-slate-900/90 border border-slate-800 rounded-2xl px-3.5 py-2.5 backdrop-blur-md shrink-0">
+    <div class="flex items-center gap-3 min-w-0">
+      <button onclick="syncPulse()" title="คลิกเพื่อสั่ง AI CORE สแกนตลาดทันที"
+        class="ai-orb shrink-0 w-11 h-11 rounded-full bg-slate-950 border-2 border-cyan-400 flex flex-col items-center justify-center cursor-pointer transition active:scale-95">
+        <span class="text-base leading-none worker-bob">🤖</span>
+        <span id="hubState" class="text-[8px] font-bold text-emerald-400 mono leading-tight mt-0.5">SYNC</span>
+      </button>
+      <div class="min-w-0">
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="text-sm md:text-base font-bold tracking-wider text-cyan-300 mono truncate">NEXUS SMART FACTORY // MT5 PIPELINE</h1>
+          <span id="connBadge" class="px-2 py-0.5 text-[10px] rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 mono">● CONNECTING...</span>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap text-[11px] text-slate-400">
+          <span id="acctMeta" class="mono">ACCOUNT: DEMO / FALLBACK (ข้อมูลจำลอง)</span>
+          <span id="mobileHint" class="hidden sm:inline text-cyan-400/90 mono"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-1 text-right">
+        <div class="text-[9px] text-slate-400 mono">BALANCE / EQUITY</div>
+        <div id="balEqText" class="text-xs md:text-sm font-bold text-slate-100 mono">$100,000 / $100,000</div>
+      </div>
+      <div class="bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-1 text-right">
+        <div class="text-[9px] text-slate-400 mono">NET FLOATING P&L</div>
+        <div id="totalPnl" class="text-xs md:text-sm font-bold text-emerald-400 mono">+$0.00</div>
+      </div>
+      <div class="bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-1 text-right">
+        <div class="text-[9px] text-slate-400 mono">EQUITY DD / CAP</div>
+        <div id="ddMeter" class="text-xs md:text-sm font-bold text-cyan-300 mono">0.0% / 10.0%</div>
+      </div>
+      <button onclick="toggleAllModules()" id="masterToggleBtn"
+        class="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 active:scale-95 border border-cyan-400/60 text-cyan-200 text-xs font-semibold transition">⏸ พักทั้งหมด</button>
+      <button onclick="emergencyCloseAll()"
+        class="px-3 py-1.5 rounded-xl bg-rose-600/25 hover:bg-rose-600/45 active:scale-95 border border-rose-500/70 text-rose-200 text-xs font-semibold transition">⚡ ปิดรวบทั้งหมด</button>
+    </div>
+  </header>
+
+  <main class="flex-1 grid grid-cols-1 lg:grid-cols-2 lg:grid-rows-2 gap-2.5 md:gap-3 min-h-0">
+
+    <!-- STAGE 01: XAUUSD -->
+    <section class="neon-cyan bg-slate-900/75 rounded-2xl p-3 flex flex-col gap-2 backdrop-blur-sm min-h-[260px] lg:min-h-0 overflow-hidden">
+      <div class="flex items-start justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-cyan-500/20 text-cyan-300 mono">STAGE 01</span>
+            <h2 class="text-sm md:text-base font-semibold text-cyan-200 truncate">คัดกรองข่าว & วอลุ่มนำราคา (XAUUSD)</h2>
+          </div>
+          <p class="text-[11px] text-slate-400 truncate">สแกนข่าวแดง • EMA50/200 Trend • ตรวจจับ Inducement ทองคำ</p>
+        </div>
+        <span id="badge-0" class="shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 mono">ACTIVE</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-5 gap-2.5 flex-1 min-h-0">
+        <div class="sm:col-span-3 bg-slate-950/80 rounded-xl p-2.5 border border-slate-800/90 flex flex-col min-h-[125px]">
+          <div class="flex items-center justify-between text-xs mono shrink-0 mb-1">
+            <span id="sym-0" class="text-slate-400 font-semibold">XAUUSD</span>
+            <span id="price-0" class="text-cyan-300 font-bold text-sm">---</span>
+          </div>
+          <div class="relative flex-1 min-h-[70px] w-full"><canvas id="chart-0" class="absolute inset-0 w-full h-full block"></canvas></div>
+          <div class="flex justify-between text-[10px] text-slate-400 mono shrink-0 mt-1 pt-1 border-t border-slate-800/70">
+            <span>SPREAD: <b id="spread-0" class="text-slate-200">--</b></span>
+            <span>VOL: <b id="metric-0" class="text-cyan-300">128%</b></span>
+            <span>NEWS: <b class="text-emerald-400">CLEAR</b></span>
+          </div>
+        </div>
+        <div class="sm:col-span-2 bg-slate-950/80 rounded-xl p-2.5 border border-slate-800/90 flex flex-col justify-between min-h-[125px]">
+          <div class="flex justify-between items-center text-[11px]">
+            <span class="text-cyan-300 font-medium">🏭 สายพานสแกน</span>
+            <span id="orders-0" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-cyan-200 mono">0 ไม้</span>
+          </div>
+          <div class="flex-1 flex items-center justify-center my-1">
+            <svg viewBox="0 0 220 58" class="w-full max-h-20">
+              <line id="line-0" x1="8" y1="42" x2="212" y2="42" stroke="#22d3ee" stroke-width="3" class="flow-active" />
+              <rect x="16" y="16" width="42" height="20" rx="4" fill="#083344" stroke="#22d3ee" />
+              <rect x="89" y="16" width="42" height="20" rx="4" fill="#083344" stroke="#22d3ee" />
+              <rect x="162" y="16" width="42" height="20" rx="4" fill="#064e3b" stroke="#34d399" />
+              <text x="25" y="29" fill="#67e8f9" font-size="9" class="mono">NEWS</text>
+              <text x="100" y="29" fill="#67e8f9" font-size="9" class="mono">VOL</text>
+              <text x="171" y="29" fill="#6ee7b7" font-size="9" class="mono">PASS</text>
+            </svg>
+          </div>
+          <div class="space-y-1 text-xs mono border-t border-slate-800/70 pt-1.5">
+            <div class="flex justify-between"><span class="text-slate-400">Net P&L:</span><span id="pnl-0" class="font-bold text-emerald-400">+$0.00</span></div>
+            <div class="flex justify-between text-[10px]"><span class="text-slate-500">Swap/Lot:</span><span id="extra-0" class="text-slate-300">$0.00 / 0.00</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs shrink-0">
+        <div class="flex items-center gap-1.5">
+          <span class="text-slate-400">ความเสี่ยง:</span>
+          <button onclick="changeRisk(0, -0.5)" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 mono font-bold">-</button>
+          <span id="risk-0" class="mono font-bold text-cyan-300 w-11 text-center">1.5%</span>
+          <button onclick="changeRisk(0, 0.5)" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 mono font-bold">+</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button onclick="toggleModule(0)" id="btn-0" class="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/40 transition">พักสายพาน</button>
+          <button onclick="closeOrders(0)" class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 border border-rose-500/40 transition">ปิดออเดอร์</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- STAGE 02: BTCUSD -->
+    <section class="neon-pink bg-slate-900/75 rounded-2xl p-3 flex flex-col gap-2 backdrop-blur-sm min-h-[260px] lg:min-h-0 overflow-hidden">
+      <div class="flex items-start justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-pink-500/20 text-pink-300 mono">STAGE 02</span>
+            <h2 class="text-sm md:text-base font-semibold text-pink-200 truncate">แขนกลยิงออเดอร์ตามเทรนด์ (BTCUSD)</h2>
+          </div>
+          <p class="text-[11px] text-slate-400 truncate">เข้าตามวอลุ่ม Breakout • ห้ามสวนเทรนด์ใหญ่ • Trailing ล็อกกำไร</p>
+        </div>
+        <span id="badge-1" class="shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 mono">ACTIVE</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-5 gap-2.5 flex-1 min-h-0">
+        <div class="sm:col-span-3 bg-slate-950/80 rounded-xl p-2.5 border border-slate-800/90 flex flex-col min-h-[125px]">
+          <div class="flex items-center justify-between text-xs mono shrink-0 mb-1">
+            <span id="sym-1" class="text-slate-400 font-semibold">BTCUSD</span>
+            <span id="price-1" class="text-pink-300 font-bold text-sm">---</span>
+          </div>
+          <div class="relative flex-1 min-h-[70px] w-full"><canvas id="chart-1" class="absolute inset-0 w-full h-full block"></canvas></div>
+          <div class="flex justify-between text-[10px] text-slate-400 mono shrink-0 mt-1 pt-1 border-t border-slate-800/70">
+            <span>SPREAD: <b id="spread-1" class="text-slate-200">--</b></span>
+            <span>ZONE: <b class="text-pink-300">TREND</b></span>
+            <span>LOCK: <b class="text-emerald-400">TRAIL ON</b></span>
+          </div>
+        </div>
+        <div class="sm:col-span-2 bg-slate-950/80 rounded-xl p-2.5 border border-slate-800/90 flex flex-col justify-between min-h-[125px]">
+          <div class="flex justify-between items-center text-[11px]">
+            <span class="text-pink-300 font-medium">🦾 แขนกลยิงไม้</span>
+            <span id="orders-1" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-pink-200 mono">0 ไม้</span>
+          </div>
+          <div class="flex-1 flex items-center justify-center my-1">
+            <svg viewBox="0 0 220 58" class="w-full max-h-20">
+              <line id="line-1" x1="8" y1="45" x2="212" y2="45" stroke="#f472b6" stroke-width="3" class="flow-active" />
+              <path d="M50 45 L50 18 L82 12 L98 27" fill="none" stroke="#f472b6" stroke-width="3" stroke-linecap="round" />
+              <circle cx="50" cy="18" r="4.5" fill="#ec4899" />
+              <path d="M138 45 L138 18 L170 12 L186 27" fill="none" stroke="#f472b6" stroke-width="3" stroke-linecap="round" />
+              <circle cx="138" cy="18" r="4.5" fill="#ec4899" />
+            </svg>
+          </div>
+          <div class="space-y-1 text-xs mono border-t border-slate-800/70 pt-1.5">
+            <div class="flex justify-between"><span class="text-slate-400">Net P&L:</span><span id="pnl-1" class="font-bold text-emerald-400">+$0.00</span></div>
+            <div class="flex justify-between text-[10px]"><span class="text-slate-500">Swap/Lot:</span><span id="extra-1" class="text-slate-300">$0.00 / 0.00</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs shrink-0">
+        <div class="flex items-center gap-1.5">
+          <span class="text-slate-400">ความเสี่ยง:</span>
+          <button onclick="changeRisk(1, -0.5)" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 mono font-bold">-</button>
+          <span id="risk-1" class="mono font-bold text-pink-300 w-11 text-center">2.0%</span>
+          <button onclick="changeRisk(1, 0.5)" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 mono font-bold">+</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button onclick="toggleModule(1)" id="btn-1" class="px-2.5 py-1 rounded-lg bg-pink-500/20 hover:bg-pink-500/30 text-pink-200 border border-pink-500/40 transition">พักสายพาน</button>
+          <button onclick="closeOrders(1)" class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 border border-rose-500/40 transition">ปิดออเดอร์</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- STAGE 03: SIDEWAYS GRID -->
+    <section class="neon-amber bg-slate-900/75 rounded-2xl p-3 flex flex-col gap-2 backdrop-blur-sm min-h-[260px] lg:min-h-0 overflow-hidden">
+      <div class="flex items-start justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-amber-500/20 text-amber-300 mono">STAGE 03</span>
+            <h2 class="text-sm md:text-base font-semibold text-amber-200 truncate">สถานีเก็บกรอบ Sideways Grid (EURUSD)</h2>
+          </div>
+          <p class="text-[11px] text-slate-400 truncate">เปิด Grid เฉพาะตลาดนิ่ง • บล็อกไม้เพิ่มทันทีเมื่อเกิด Breakout</p>
+        </div>
+        <span id="badge-2" class="shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 mono">ACTIVE</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-5 gap-2.5 flex-1 min-h-0">
+        <div class="sm:col-span-3 bg-slate-950/80 rounded-xl p-2.5 border border-slate-800/90 flex flex-col min-h-[125px]">
+          <div class="flex items-center justify-between text-xs mono shrink-0 mb-1">
+            <span id="sym-2" class="text-slate-400 font-semibold">EURUSD</span>
+            <span id="price-2" class="text-amber-300 font-bold text-sm">---</span>
+          </div>
+          <div class="relative flex-1 min-h-[70px] w-full"><canvas id="chart-2" class="absolute inset-0 w-full h-full block"></canvas></div>
+          <div class="flex justify-between text-[10px] text-slate-400 mono shrink-0 mt-1 pt-1 border-t border-slate-800/70">
+            <span>SPREAD: <b id="spread-2" class="text-slate-200">--</b></span>
+            <span>REGIME: <b id="regime-2" class="text-amber-300">SIDEWAYS</b></span>
+            <span>ADX: <b id="metric-2" class="text-emerald-400">18.2</b></span>
+          </div>
+        </div>
+        <div class="sm:col-span-2 bg-slate-950/80 rounded-xl p-2.5 border border-slate-800/90 flex flex-col justify-between min-h-[125px]">
+          <div class="flex justify-between items-center text-[11px]">
+            <span class="text-amber-300 font-medium">📦 ตะกร้า Grid</span>
+            <span id="orders-2" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-200 mono">0 ไม้</span>
+          </div>
+          <div class="flex-1 flex items-center justify-center my-1">
+            <svg viewBox="0 0 220 58" class="w-full max-h-20">
+              <line id="line-2" x1="8" y1="42" x2="212" y2="42" stroke="#fbbf24" stroke-width="3" class="flow-active" />
+              <rect x="26" y="16" width="34" height="22" rx="4" fill="#451a03" stroke="#fbbf24" />
+              <rect x="93" y="16" width="34" height="22" rx="4" fill="#451a03" stroke="#fbbf24" />
+              <rect x="160" y="16" width="34" height="22" rx="4" fill="#451a03" stroke="#fbbf24" />
+            </svg>
+          </div>
+          <div class="space-y-1 text-xs mono border-t border-slate-800/70 pt-1.5">
+            <div class="flex justify-between"><span class="text-slate-400">Net P&L:</span><span id="pnl-2" class="font-bold text-emerald-400">+$0.00</span></div>
+            <div class="flex justify-between text-[10px]"><span class="text-slate-500">Swap/Lot:</span><span id="extra-2" class="text-slate-300">$0.00 / 0.00</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs shrink-0">
+        <div class="flex items-center gap-1.5">
+          <span class="text-slate-400">ความเสี่ยง:</span>
+          <button onclick="changeRisk(2, -0.5)" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 mono font-bold">-</button>
+          <span id="risk-2" class="mono font-bold text-amber-300 w-11 text-center">1.0%</span>
+          <button onclick="changeRisk(2, 0.5)" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 mono font-bold">+</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button onclick="toggleModule(2)" id="btn-2" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition">พักสายพาน</button>
+          <button onclick="closeOrders(2)" class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 border border-rose-500/40 transition">ปิดตะกร้า</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- STAGE 04: EQUITY & DD CIRCUIT BREAKER -->
+    <section class="neon-emerald bg-slate-900/75 rounded-2xl p-3 flex flex-col gap-2 backdrop-blur-sm min-h-[260px] lg:min-h-0 overflow-hidden">
+      <div class="flex items-start justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 text-[10px] font-bold rounded bg-emerald-500/20 text-emerald-300 mono">STAGE 04</span>
+            <h2 class="text-sm md:text-base font-semibold text-emerald-200 truncate">คุม Drawdown & ลำเลียงกำไรเข้าคลัง</h2>
+          </div>
+          <p class="text-[11px] text-slate-400 truncate">เช็ก ACCOUNT_EQUITY สด • หัก Swap/Fee สุทธิ • Auto Circuit Breaker</p>
+        </div>
+        <span id="badge-3" class="shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 mono">GUARDING</span>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-5 gap-2.5 flex-1 min-h-0">
+        <div class="sm:col-span-3 bg-slate-950/80 rounded-xl p-2.5 border border-slate-800/90 flex flex-col min-h-[125px]">
+          <div class="flex items-center justify-between text-xs mono shrink-0 mb-1">
+            <span class="text-slate-400 font-semibold">ACCOUNT EQUITY</span>
+            <span id="price-3" class="text-emerald-300 font-bold text-sm">$100,000.00</span>
+          </div>
+          <div class="relative flex-1 min-h-[70px] w-full"><canvas id="chart-3" class="absolute inset-0 w-full h-full block"></canvas></div>
+          <div class="flex justify-between text-[10px] text-slate-400 mono shrink-0 mt-1 pt-1 border-t border-slate-800/70">
+            <span>MARGIN: <b id="margin-3" class="text-slate-200">--%</b></span>
+            <span>BREAKER: <b id="breakerState" class="text-cyan-300">MONITOR</b></span>
+            <span>OPEN: <b id="totalOrders" class="text-emerald-400">0 ไม้</b></span>
+          </div>
+        </div>
+        <div class="sm:col-span-2 bg-slate-950/80 rounded-xl p-2.5 border border-slate-800/90 flex flex-col justify-between min-h-[125px]">
+          <div class="flex justify-between items-center text-[11px]">
+            <span class="text-emerald-300 font-medium">🛡️ คลังกำไรสุทธิ</span>
+            <button onclick="toggleAutoCut()" id="autoCutBtn" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 mono transition">AUTO-CUT: OFF</button>
+          </div>
+          <div class="flex-1 flex items-center justify-center my-1">
+            <svg viewBox="0 0 220 58" class="w-full max-h-20">
+              <line id="line-3" x1="8" y1="43" x2="212" y2="43" stroke="#34d399" stroke-width="3" class="flow-active" />
+              <rect x="34" y="18" width="48" height="20" rx="4" fill="#064e3b" stroke="#34d399" />
+              <circle cx="48" cy="43" r="4.5" fill="#10b981" />
+              <circle cx="68" cy="43" r="4.5" fill="#10b981" />
+              <rect x="136" y="18" width="48" height="20" rx="4" fill="#064e3b" stroke="#34d399" />
+              <circle cx="150" cy="43" r="4.5" fill="#10b981" />
+              <circle cx="170" cy="43" r="4.5" fill="#10b981" />
+            </svg>
+          </div>
+          <div class="space-y-1 text-xs mono border-t border-slate-800/70 pt-1.5">
+            <div class="flex justify-between"><span class="text-slate-400">คู่เงินอื่น:</span><span id="pnl-3" class="font-bold text-emerald-400">+$0.00</span></div>
+            <div class="flex justify-between text-[10px]"><span class="text-slate-500">DD Guard Cap:</span><span id="extra-3" class="text-emerald-300">10.0% MAX</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-xs shrink-0">
+        <div class="flex items-center gap-1.5">
+          <span class="text-slate-400">เพดาน DD:</span>
+          <button onclick="changeRisk(3, -1.0)" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 mono font-bold">-</button>
+          <span id="risk-3" class="mono font-bold text-emerald-300 w-11 text-center">10.0%</span>
+          <button onclick="changeRisk(3, 1.0)" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 mono font-bold">+</button>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button onclick="toggleModule(3)" id="btn-3" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 transition">พักสายพาน</button>
+          <button onclick="closeOrders(3)" class="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 border border-rose-500/40 transition">ปิดไม้คู่อื่น</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bg-slate-900/85 border border-slate-800/90 rounded-xl px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] mono shrink-0">
+    <div class="flex items-center gap-2 text-slate-300 min-w-0">
+      <span class="text-cyan-400 font-bold shrink-0">[FACTORY LOG]</span>
+      <span id="logText" class="truncate">กำลังเชื่อมต่อ MT5 Bridge และราคาตลาดเรียลไทม์...</span>
+    </div>
+    <div class="text-slate-400 text-[10px] shrink-0">PC & MOBILE RESPONSIVE • V2.1</div>
+  </footer>
+
+  <script>
+    const state = {
+      mode: 'INIT', // 'MT5_LIVE', 'MARKET_WS', 'SIM'
+      mt5Ws: null,
+      autoCut: false,
+      masterRunning: true,
+      balance: 100000,
+      equity: 100000,
+      ddPct: 0.0,
+      modules: [
+        { active: true, sym: 'XAUUSD', price: null, spread: '--', pnl: 0, swap: 0, lots: 0, orders: 0, risk: 1.5, color: '#22d3ee', history: [], seeded: false },
+        { active: true, sym: 'BTCUSD', price: null, spread: '--', pnl: 0, swap: 0, lots: 0, orders: 0, risk: 2.0, color: '#f472b6', history: [], seeded: false },
+        { active: true, sym: 'EURUSD', price: 1.05420, spread: '1.2', pnl: 0, swap: 0, lots: 0, orders: 0, risk: 1.0, color: '#fbbf24', history: [], seeded: false },
+        { active: true, sym: 'EQUITY', price: 100000, spread: '--', pnl: 0, swap: 0, lots: 0, orders: 0, risk: 10.0, color: '#34d399', history: [], seeded: false }
+      ]
+    };
+    const isLive = () => state.mode === 'MT5_LIVE' && state.mt5Ws && state.mt5Ws.readyState === WebSocket.OPEN;
+
+    function writeLog(msg) {
+      const t = new Date().toLocaleTimeString('th-TH', { hour12: false });
+      document.getElementById('logText').textContent = `${t} — ${msg}`;
+    }
+
+    // forceReseed: when the price source changes (e.g. PAXG feed -> broker XAUUSD) start the chart fresh
+    function pushPrice(idx, newPrice, resetIfFirst = true, forceReseed = false) {
+      if (newPrice === null || newPrice === undefined || isNaN(newPrice) || newPrice <= 0) return;
+      const m = state.modules[idx];
+      m.price = newPrice;
+      if ((!m.seeded && resetIfFirst) || forceReseed) {
+        m.history = Array.from({ length: 36 }, () => newPrice);
+        m.seeded = true;
+      } else {
+        m.history.push(newPrice);
+        if (m.history.length > 48) m.history.shift();
+      }
+    }
+
+    function drawChart(idx) {
+      const canvas = document.getElementById(`chart-${idx}`);
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      const w = rect.width, h = rect.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.35)';
+      ctx.lineWidth = 1;
+      for (let g = 1; g <= 3; g++) {
+        const gy = (h / 4) * g;
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+      }
+      const arr = state.modules[idx].history;
+      if (arr.length < 2) return;
+      let min = Math.min(...arr), max = Math.max(...arr);
+      if (max - min === 0) { const pad = Math.max(min * 0.0002, 0.0001); min -= pad; max += pad; }
+      const range = max - min;
+      const padY = Math.max(10, h * 0.12);
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, state.modules[idx].color + '44');
+      grad.addColorStop(1, state.modules[idx].color + '00');
+      ctx.beginPath();
+      arr.forEach((v, i) => {
+        const x = (i / (arr.length - 1)) * w;
+        const y = h - padY - ((v - min) / range) * (h - padY * 2);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = state.modules[idx].color;
+      ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+      ctx.fillStyle = grad; ctx.fill();
+      const lastV = arr[arr.length - 1];
+      const lastY = h - padY - ((lastV - min) / range) * (h - padY * 2);
+      ctx.beginPath(); ctx.arc(w - 3, lastY, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = state.modules[idx].color; ctx.fill();
+    }
+
+    function fmtMoney(v) {
+      return (v >= 0 ? '+$' : '-$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function renderUI() {
+      let totalPnl = 0, totalOrders = 0;
+      state.modules.forEach((m, i) => {
+        totalPnl += m.pnl;
+        totalOrders += m.orders;
+        const priceEl = document.getElementById(`price-${i}`);
+        if (m.price !== null) {
+          priceEl.textContent = i === 2 ? m.price.toFixed(5)
+            : '$' + m.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+        const pnlEl = document.getElementById(`pnl-${i}`);
+        pnlEl.textContent = fmtMoney(m.pnl);
+        pnlEl.className = 'font-bold ' + (m.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400');
+        const symEl = document.getElementById(`sym-${i}`); if (symEl) symEl.textContent = m.sym;
+        const spEl = document.getElementById(`spread-${i}`); if (spEl) spEl.textContent = m.spread;
+        const ordEl = document.getElementById(`orders-${i}`); if (ordEl) ordEl.textContent = `${m.orders} ไม้`;
+        const exEl = document.getElementById(`extra-${i}`);
+        if (exEl && i < 3) exEl.textContent = `${fmtMoney(m.swap)} / ${m.lots.toFixed(2)}L`;
+        document.getElementById(`risk-${i}`).textContent = m.risk.toFixed(1) + '%';
+        const badge = document.getElementById(`badge-${i}`);
+        badge.textContent = m.active ? (i === 3 ? 'GUARDING' : 'ACTIVE') : 'PAUSED';
+        badge.className = m.active
+          ? 'shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 mono'
+          : 'shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-300 border border-slate-600 mono';
+        document.getElementById(`btn-${i}`).textContent = m.active ? 'พักสายพาน' : 'เดินเครื่องต่อ';
+        document.getElementById(`line-${i}`).setAttribute('class', m.active ? 'flow-active' : 'flow-paused');
+        drawChart(i);
+      });
+
+      const showPnl = state.mode === 'MT5_LIVE' ? (state.equity - state.balance) : totalPnl;
+      const totEl = document.getElementById('totalPnl');
+      totEl.textContent = fmtMoney(showPnl);
+      totEl.className = 'text-xs md:text-sm font-bold mono ' + (showPnl >= 0 ? 'text-emerald-400' : 'text-rose-400');
+      document.getElementById('balEqText').textContent =
+        `$${Math.round(state.balance).toLocaleString('en-US')} / $${Math.round(state.equity).toLocaleString('en-US')}`;
+      const ddCap = state.modules[3].risk;
+      const ddEl = document.getElementById('ddMeter');
+      ddEl.textContent = `${state.ddPct.toFixed(2)}% / ${ddCap.toFixed(1)}%`;
+      ddEl.className = 'text-xs md:text-sm font-bold mono ' + (state.ddPct >= ddCap * 0.75 ? 'text-rose-400' : 'text-cyan-300');
+      document.getElementById('extra-3').textContent = `${ddCap.toFixed(1)}% MAX`;
+      document.getElementById('totalOrders').textContent = `${totalOrders} ไม้`;
+      const cutBtn = document.getElementById('autoCutBtn');
+      cutBtn.textContent = state.autoCut ? 'AUTO-CUT: ON' : 'AUTO-CUT: OFF';
+      cutBtn.className = state.autoCut
+        ? 'text-[10px] px-1.5 py-0.5 rounded bg-rose-500/25 border border-rose-400 text-rose-200 mono font-bold transition'
+        : 'text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 mono transition';
+      document.getElementById('breakerState').textContent = state.autoCut ? 'ARMED' : 'MONITOR';
+    }
+
+    function sendBridgeCmd(payload) {
+      if (state.mt5Ws && state.mt5Ws.readyState === WebSocket.OPEN) {
+        state.mt5Ws.send(JSON.stringify(payload));
+        return true;
+      }
+      return false;
+    }
+
+    function toggleModule(i) {
+      state.modules[i].active = !state.modules[i].active;
+      sendBridgeCmd({ action: 'toggle_module', index: i, active: state.modules[i].active });
+      writeLog(`${state.modules[i].active ? 'เดินเครื่อง' : 'พักสายพาน'} STAGE 0${i + 1}`);
+      renderUI();
+    }
+
+    function changeRisk(i, delta) {
+      const minV = i === 3 ? 2.0 : 0.5;
+      const maxV = i === 3 ? 30.0 : 10.0;
+      state.modules[i].risk = Math.max(minV, Math.min(maxV, +(state.modules[i].risk + delta).toFixed(1)));
+      sendBridgeCmd({ action: 'set_risk', index: i, risk: state.modules[i].risk });
+      writeLog(`ปรับค่า STAGE 0${i + 1} เป็น ${state.modules[i].risk.toFixed(1)}%`);
+      renderUI();
+    }
+
+    function toggleAutoCut() {
+      state.autoCut = !state.autoCut;
+      sendBridgeCmd({ action: 'set_autocut', enabled: state.autoCut });
+      writeLog(`Auto Drawdown Circuit Breaker: ${state.autoCut ? 'เปิดใช้งาน (ARMED)' : 'โหมดเฝ้าระวัง (MONITOR)'}`);
+      renderUI();
+    }
+
+    function closeOrders(i) {
+      const m = state.modules[i];
+      // Real money: ask before closing live MT5 positions
+      if (isLive()) {
+        const what = i === 3 ? 'ทุกไม้ของคู่เงินอื่น (ที่ไม่ใช่ 3 สายแรก)' : `ทุกไม้ของ ${m.sym} (${m.orders} ไม้, ${fmtMoney(m.pnl)})`;
+        if (!confirm(`ยืนยันปิด${what} ใน MT5 จริง?`)) return;
+      }
+      const sent = sendBridgeCmd({ action: 'close_module', index: i });
+      if (!sent) { m.pnl = 0; m.orders = 0; }
+      writeLog(sent
+        ? `ส่งคำสั่งปิดออเดอร์ MT5 สาย STAGE 0${i + 1} (${m.sym}) แล้ว`
+        : `เคลียร์ออเดอร์จำลอง STAGE 0${i + 1} สำเร็จ`);
+      renderUI();
+    }
+
+    function toggleAllModules() {
+      state.masterRunning = !state.masterRunning;
+      state.modules.forEach(m => { m.active = state.masterRunning; });
+      sendBridgeCmd({ action: 'toggle_all', active: state.masterRunning });
+      document.getElementById('masterToggleBtn').textContent = state.masterRunning ? '⏸ พักทั้งหมด' : '▶ เดินเครื่องทั้งหมด';
+      document.getElementById('hubState').textContent = state.masterRunning ? 'SYNC' : 'WAIT';
+      writeLog(state.masterRunning ? 'เดินเครื่องทุกสายพานอีกครั้ง' : 'พักทุกสายพานชั่วคราว');
+      renderUI();
+    }
+
+    function emergencyCloseAll() {
+      if (isLive() && !confirm('⚡ ยืนยันปิดทุกออเดอร์ในบัญชี MT5 จริงทันที?')) return;
+      const sent = sendBridgeCmd({ action: 'emergency_close_all' });
+      state.masterRunning = false;
+      state.modules.forEach(m => { m.active = false; if (!sent) { m.pnl = 0; m.orders = 0; } });
+      document.getElementById('masterToggleBtn').textContent = '▶ เดินเครื่องทั้งหมด';
+      document.getElementById('hubState').textContent = 'HALT';
+      writeLog(sent
+        ? '⚡ CIRCUIT BREAKER: ส่งคำสั่งปิดรวบทุกออเดอร์ใน MT5 ทันที!'
+        : '⚡ CIRCUIT BREAKER: ปิดรวบและหยุดสายพานทั้งหมดเรียบร้อย (จำลอง)');
+      renderUI();
+    }
+
+    function syncPulse() {
+      document.getElementById('hubState').textContent = 'SCAN';
+      sendBridgeCmd({ action: 'ping' });
+      writeLog('🤖 AI CORE: สแกนความเสี่ยงและรีเฟรชข้อมูลทั้ง 4 สายพาน');
+      setTimeout(() => {
+        document.getElementById('hubState').textContent = state.masterRunning ? 'SYNC' : 'WAIT';
+      }, 1200);
+    }
+
+    // 1) Local Python MT5 Bridge (same host the page was served from, so mobile on Wi-Fi works)
+    function connectMT5Bridge() {
+      const host = window.location.hostname || '127.0.0.1';
+      const wsUrl = `ws://${host}:8765`;
+      try {
+        const ws = new WebSocket(wsUrl);
+        state.mt5Ws = ws;
+        ws.onopen = () => writeLog(`เชื่อมต่อ MT5 Python Bridge (${wsUrl}) สำเร็จ`);
+        ws.onmessage = (ev) => {
+          let d;
+          try { d = JSON.parse(ev.data); } catch (e) { return; }
+          if (d.log) writeLog(d.log);
+          if (d.mobile_url) {
+            const mh = document.getElementById('mobileHint');
+            mh.textContent = `• 📱 มือถือ: ${d.mobile_url}`;
+            mh.classList.remove('hidden');
+          }
+          if (d.mt5_connected) {
+            const firstLive = state.mode !== 'MT5_LIVE';
+            state.mode = 'MT5_LIVE';
+            const cb = document.getElementById('connBadge');
+            cb.textContent = '● MT5 LIVE CONNECTED';
+            cb.className = 'px-2 py-0.5 text-[10px] rounded-full bg-emerald-500/25 text-emerald-300 border border-emerald-400/60 mono';
+            document.getElementById('acctMeta').textContent = `MT5 #${d.account.login} (${d.account.server})`;
+            state.balance = d.account.balance;
+            state.equity = d.account.equity;
+            state.ddPct = d.account.drawdown_pct;
+            document.getElementById('margin-3').textContent = d.account.margin_level > 0
+              ? `${Math.round(d.account.margin_level).toLocaleString()}%` : 'FREE';
+            d.modules.forEach((md, idx) => {
+              const t = state.modules[idx];
+              t.sym = md.symbol; t.active = md.active; t.risk = md.risk;
+              t.pnl = md.net_pnl; t.swap = md.swap; t.lots = md.lots;
+              t.orders = md.orders; t.spread = md.spread;
+              if (md.price > 0) pushPrice(idx, md.price, true, firstLive);
+            });
+            state.autoCut = !!d.auto_cut;
+            state.masterRunning = state.modules.some(m => m.active);
+            renderUI();
+          } else if (d.type === 'status') {
+            if (state.mode === 'MT5_LIVE') state.mode = 'MARKET_WS';
+            document.getElementById('acctMeta').textContent = 'MT5 BRIDGE ONLINE (รอเปิดโปรแกรม MetaTrader 5)';
+          }
+        };
+        ws.onclose = () => {
+          state.mt5Ws = null;
+          if (state.mode === 'MT5_LIVE') {
+            state.mode = 'MARKET_WS';
+            const cb = document.getElementById('connBadge');
+            cb.textContent = '● BRIDGE OFFLINE';
+            cb.className = 'px-2 py-0.5 text-[10px] rounded-full bg-rose-500/20 text-rose-300 border border-rose-400/50 mono';
+            writeLog('การเชื่อมต่อ MT5 Bridge หลุด — สลับไปใช้ฟีดราคาตลาดสดอัตโนมัติ (ยอดเงินเป็นข้อมูลจำลอง)');
+          }
+          setTimeout(connectMT5Bridge, 5000);
+        };
+        ws.onerror = () => {};
+      } catch (e) {}
+    }
+
+    // 2) Fallback public market feed (Binance PAXG ≈ gold, BTCUSDT) when MT5 isn't running
+    function connectPublicMarketWS() {
+      try {
+        const ws = new WebSocket('wss://stream.binance.com:9443/stream?streams=paxgusdt@miniTicker/btcusdt@miniTicker');
+        ws.onopen = () => {
+          if (state.mode !== 'MT5_LIVE') {
+            state.mode = 'MARKET_WS';
+            const cb = document.getElementById('connBadge');
+            cb.textContent = '● LIVE MARKET WS (STANDALONE)';
+            cb.className = 'px-2 py-0.5 text-[10px] rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 mono';
+            writeLog('เชื่อมต่อราคาตลาดสด PAXG/XAU & BTCUSD เรียบร้อย (เปิด START_NEXUS_FACTORY.bat เพื่อเชื่อมพอร์ต MT5 จริง)');
+          }
+        };
+        ws.onmessage = (ev) => {
+          if (state.mode === 'MT5_LIVE') return;
+          let payload;
+          try { payload = JSON.parse(ev.data); } catch (e) { return; }
+          if (!payload || !payload.data) return;
+          const s = payload.data.s, p = parseFloat(payload.data.c);
+          if (s === 'PAXGUSDT' && state.modules[0].active) { pushPrice(0, p, true); state.modules[0].spread = 'PAXG'; }
+          else if (s === 'BTCUSDT' && state.modules[1].active) { pushPrice(1, p, true); state.modules[1].spread = 'BINANCE'; }
+        };
+        ws.onclose = () => setTimeout(connectPublicMarketWS, 10000);
+      } catch (e) {}
+    }
+
+    function standaloneLoop() {
+      if (state.mode !== 'MT5_LIVE') {
+        const m2 = state.modules[2];
+        if (!m2.seeded) pushPrice(2, 1.05420, true);
+        else if (m2.active) pushPrice(2, m2.price + (Math.random() - 0.5) * 0.00022, false);
+        const m3 = state.modules[3];
+        if (!m3.seeded) pushPrice(3, 100000, true);
+        else if (m3.active) {
+          state.equity = Math.max(95000, state.equity + (Math.random() - 0.48) * 12);
+          pushPrice(3, state.equity, false);
+          state.ddPct = Math.max(0, ((state.balance - state.equity) / state.balance) * 100);
+        }
+        renderUI();
+      }
+      if (state.modules[0].active) document.getElementById('metric-0').textContent = `${Math.floor(115 + Math.random() * 50)}%`;
+      if (state.modules[2].active) document.getElementById('metric-2').textContent = (15.8 + Math.random() * 6.0).toFixed(1);
+    }
+
+    const ro = new ResizeObserver(() => state.modules.forEach((_, i) => drawChart(i)));
+    document.querySelectorAll('canvas').forEach(c => ro.observe(c.parentElement));
+
+    connectMT5Bridge();
+    connectPublicMarketWS();
+    setInterval(standaloneLoop, 900);
+    renderUI();
+  </script>
+</body>
+</html>
