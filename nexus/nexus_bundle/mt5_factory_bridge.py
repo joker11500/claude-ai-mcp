@@ -14,7 +14,7 @@ except ImportError:
 import websockets
 
 HTTP_PORT = 8080
-WS_PORT = 8765
+WS_PORT = 18765  # uncommon port: 8765 is often taken by other local tools
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # Only these files are served over HTTP (the bridge source is NOT exposed on the LAN)
 SERVED_FILES = {"/nexus_smart_factory.html"}
@@ -68,6 +68,14 @@ class QuietHandler(SimpleHTTPRequestHandler):
 
     def log_message(self, format, *args):
         pass
+
+
+def port_in_use(port: int) -> bool:
+    # On Windows a program bound to 127.0.0.1:<port> silently takes localhost traffic
+    # even if we bind 0.0.0.0:<port>, so check by connecting first.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
 
 
 def start_http_server():
@@ -375,12 +383,22 @@ async def broadcast_loop():
 
 def allowed_origins(lan_ip: str) -> list:
     # Only the dashboard served by THIS bridge may send commands.
-    # Blocks other websites open in your browser from closing your orders via ws://localhost:8765
+    # Blocks other websites open in your browser from closing your orders via the WebSocket port
     hosts = {"localhost", "127.0.0.1", lan_ip}
     return [f"http://{h}:{HTTP_PORT}" for h in hosts]
 
 
 async def main():
+    busy = [p for p in (HTTP_PORT, WS_PORT) if port_in_use(p)]
+    if busy:
+        print("=" * 62)
+        print(f"  [ERROR] Port {', '.join(map(str, busy))} is already used by another program")
+        print("  (or NEXUS is already running in another window).")
+        print("  Close that program, or change HTTP_PORT / WS_PORT at the top of")
+        print("  mt5_factory_bridge.py (and the ws port in nexus_smart_factory.html).")
+        print("=" * 62)
+        return
+
     lan_ip = get_lan_ip()
     http_thread = threading.Thread(target=start_http_server, daemon=True)
     http_thread.start()

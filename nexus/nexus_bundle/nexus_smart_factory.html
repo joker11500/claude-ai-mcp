@@ -540,7 +540,7 @@
     // 1) Local Python MT5 Bridge (same host the page was served from, so mobile on Wi-Fi works)
     function connectMT5Bridge() {
       const host = window.location.hostname || '127.0.0.1';
-      const wsUrl = `ws://${host}:8765`;
+      const wsUrl = `ws://${host}:18765`;
       try {
         const ws = new WebSocket(wsUrl);
         state.mt5Ws = ws;
