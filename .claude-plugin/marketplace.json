@@ -1,0 +1,16 @@
+{
+  "name": "joker-trading-tools",
+  "owner": {
+    "name": "joker11500"
+  },
+  "metadata": {
+    "description": "Personal Claude Code plugins for MT5 EA and trading-system development."
+  },
+  "plugins": [
+    {
+      "name": "mt5-ea-dev",
+      "source": "./plugins/mt5-ea-dev",
+      "description": "Tools for developing MetaTrader 5 Expert Advisors in MQL5: scaffold new EAs, review code for trading-risk bugs, and summarize Strategy Tester reports."
+    }
+  ]
+}

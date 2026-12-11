@@ -1,0 +1,9 @@
+{
+  "name": "mt5-ea-dev",
+  "version": "0.1.0",
+  "description": "Tools for developing MetaTrader 5 Expert Advisors in MQL5: scaffold new EAs, review code for trading-risk bugs, and summarize Strategy Tester reports.",
+  "author": {
+    "name": "joker11500"
+  },
+  "keywords": ["mql5", "metatrader5", "mt5", "expert-advisor", "trading"]
+}
