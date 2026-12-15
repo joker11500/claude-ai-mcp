@@ -50,10 +50,19 @@ XAUUSDm เป็น CFD ไม่มีข้อมูลตลาดกลา�
 ## การป้องกัน
 
 - **บัญชีจริง:** `InpDemoOnly = true` ไม่ให้รันบนบัญชีจริง
-- **ขนาดไม้:** risk 0.5% ของ equity ต่อไม้ คำนวณ lot ด้วย `OrderCalcProfit`
+- **ขนาดไม้:** risk 0.5% ของ equity ต่อไม้ คำนวณ lot ด้วย `OrderCalcProfit` (ตั้ง 1.0 ได้)
   - ถ้า lot ขั้นต่ำเสี่ยงเกิน 1.25 เท่าของเป้า จะข้ามไม้ ไม่ปัดขึ้นจนเสี่ยงเกิน
-- **จำนวนออเดอร์:** ถือได้ครั้งละ 1 ออเดอร์ต่อ magic และไม่เกิน 4 ไม้ต่อวัน
-- **ขาดทุนรายวัน:** หยุดเปิดไม้ใหม่เมื่อขาดทุนถึง 2% ของ equity ต้นวัน
+- **จำนวนออเดอร์:** ไม่จำกัดจำนวนไม้ต่อวันและจำนวนออเดอร์ที่ถือพร้อมกัน (`0` = ไม่จำกัด ตั้งเพดานได้)
+- **ตัดขาดทุนรายวัน 7% (v1.10):** เช็กทุก tick
+  - equity ลดลง 7% จาก equity ต้นวัน → ปิดทุกออเดอร์ของ EA นี้ทันที
+  - หลังจากนั้นทั้งวัน: เข้าเฉพาะสัญญาณที่ตรงกับเทรนด์ H1 ไม่ต้องรอ สัญญาณแรกที่ตรงเทรนด์เข้าได้เลย
+  - เทรนด์ H1 จากแท่งที่ปิดแล้ว: ขาขึ้น = EMA50 > EMA200 และ close > EMA50, ขาลง = กลับด้าน, นอกนั้น = ไม่เข้า
+  - ถ้าขาดทุนอีก 7% (นับจาก equity ตอนตัดครั้งก่อน) จะตัดซ้ำ
+  - ขึ้นวันใหม่: กลับเป็นโหมดปกติ
+  - `InpTrendFilter = Always` ถ้าจะใช้ตัวกรองเทรนด์ตลอดเวลา
+- **Kill switch 20% (v1.10):** equity ต่ำกว่าจุดสูงสุด 20% → ปิดทุกออเดอร์ของ EA นี้และหยุดเทรด
+  - จำสถานะไว้ใน Global Variables แม้รีสตาร์ท MT5 ก็ยังหยุดอยู่ ปลดด้วย `InpResetKillSwitch = true`
+- **ข้อควรรู้:** ทั้งสองกฎใช้ equity ของทั้งบัญชี ถ้ามี EA อื่นรันบัญชีเดียวกัน ผลขาดทุนของ EA นั้นนับรวมด้วย แต่ปิดเฉพาะออเดอร์ของ EA นี้ (magic + symbol)
 - **ตัวกรอง:** spread ≤ 0.40 และเปิดเฉพาะช่วง 07–20 (เวลา server; Exness = UTC)
 
 ## สิ่งที่แสดงบนกราฟ
@@ -80,9 +89,9 @@ XAUUSDm เป็น CFD ไม่มีข้อมูลตลาดกลา�
 
 ## วิธีทดสอบ
 
-1. คัดลอก `OrderFlowAbsorptionEA.mq5` ไปไว้ที่ `MQL5/Experts/` แล้วกด F7 ใน MetaEditor ถ้ามี error ให้ส่งข้อความกลับมา (ไฟล์นี้ยังไม่ได้คอมไพล์)
+1. คัดลอก `OrderFlowAbsorptionEA.mq5` ไปไว้ที่ `MQL5/Experts/` แล้วกด F7 ใน MetaEditor
 2. ตั้ง Strategy Tester:
-   - Symbol: XAUUSDm, TF: M5 (หรือ M1)
+   - Symbol: XAUUSDm, TF: **M5** (ค่าทุกตัวนับเป็นแท่งและตั้งไว้สำหรับ M5)
    - Modelling: **Every tick based on real ticks** — ห้ามใช้ 1 minute OHLC เพราะ tick ที่สร้างขึ้นทำให้ค่า flow ไม่มีความหมาย ถ้า journal ขึ้น `WARNING: only ... ticks per minute` แปลว่า modelling ผิด
    - เปิด Visual mode ถ้าต้องการดู profile/bubble/สัญญาณ (ช้ากว่าปกติ)
 3. ดู journal ว่ามี `Flow source: TICK-RULE PROXY` บน XAUUSDm (ถูกต้อง) และไม่มี `[Invalid stops]` / `[Invalid volume]`
@@ -114,3 +123,8 @@ XAUUSDm เป็น CFD ไม่มีข้อมูลตลาดกลา�
 | `InpMinRR` / `InpMaxRR` / `InpDefaultRR` | 1.5 / 4.0 / 2.0 | R:R ของ TP |
 | `InpSessionStartHour` / `InpSessionEndHour` | 7 / 20 | ช่วงเวลาเทรด (เวลา server) |
 | `InpMaxSpreadPrice` | 0.40 | spread สูงสุด (หน่วยราคา) |
+| `InpMaxTradesPerDay` / `InpMaxOpenPositions` | 0 / 0 | เพดานไม้ต่อวัน / ออเดอร์พร้อมกัน (0 = ไม่จำกัด) |
+| `InpDailyLossPct` | 7.0 | ขาดทุนรายวันถึงเท่านี้ → ปิดทุกออเดอร์ แล้วเข้าเฉพาะตามเทรนด์ |
+| `InpMaxDDPct` | 20.0 | DD จากจุดสูงสุดถึงเท่านี้ → ปิดทุกออเดอร์และหยุดเทรด |
+| `InpTrendFilter` | After breaker | Off / หลังตัดขาดทุนรายวัน / ตลอดเวลา |
+| `InpTrendTF` / `InpTrendFastEMA` / `InpTrendSlowEMA` | H1 / 50 / 200 | นิยามเทรนด์ |

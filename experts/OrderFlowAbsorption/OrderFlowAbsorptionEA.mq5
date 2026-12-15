@@ -16,9 +16,17 @@
 //| No lookahead: signals use the last closed bar, levels are built  |
 //| from ticks that arrived before that bar, entry is at the next    |
 //| bar's open.                                                      |
+//|                                                                  |
+//| Risk limits (v1.10)                                              |
+//|  - Daily loss breaker: equity down InpDailyLossPct from the day  |
+//|    start (or from the last breaker) -> close this EA's positions,|
+//|    then trade only with the higher-timeframe trend for the rest  |
+//|    of the day. No waiting: the next aligned signal is taken.     |
+//|  - Kill switch: equity down InpMaxDDPct from its peak -> close   |
+//|    this EA's positions and stop trading until reset.             |
 //+------------------------------------------------------------------+
 #property copyright "joker11500"
-#property version   "1.00"
+#property version   "1.10"
 #property description "Absorption at volume-profile levels (POC/HVN/VA/prior-day H-L)."
 #property description "Real order flow on exchange feeds; tick-count + tick-rule proxy on CFDs."
 
@@ -42,6 +50,13 @@ enum ENUM_FLOW_SOURCE
    FLOW_AUTO     = 0, // Auto: real if the feed has trade ticks
    FLOW_REAL     = 1, // Real volume + aggressor flags
    FLOW_TICKRULE = 2  // Tick count + tick rule (CFD proxy)
+  };
+
+enum ENUM_TREND_FILTER
+  {
+   TREND_OFF           = 0, // Off
+   TREND_AFTER_BREAKER = 1, // Only after the daily loss breaker fired today
+   TREND_ALWAYS        = 2  // Always
   };
 
 //--- inputs
@@ -82,8 +97,16 @@ input int              InpSessionStartHour  = 7;         // Session start hour (
 input int              InpSessionEndHour    = 20;        // Session end hour (server time, = start for 24h)
 input int              InpFridayCloseHour   = 20;        // Close on Friday from this hour (-1 = off)
 input double           InpMaxSpreadPrice    = 0.40;      // Max spread in price units
-input int              InpMaxTradesPerDay   = 4;         // Max new trades per day
-input double           InpDailyLossPct      = 2.0;       // No new trades after this daily loss (% equity)
+input int              InpMaxTradesPerDay   = 0;         // Max new trades per day (0 = no limit)
+input int              InpMaxOpenPositions  = 0;         // Max open positions at once (0 = no limit)
+input group "Risk limits"
+input double           InpDailyLossPct      = 7.0;       // Daily loss breaker: close all at this loss (% equity, 0 = off)
+input double           InpMaxDDPct          = 20.0;      // Kill switch: close all and stop at this DD from peak (%, 0 = off)
+input bool             InpResetKillSwitch   = false;     // Clear a stored kill-switch stop on start
+input ENUM_TREND_FILTER InpTrendFilter      = TREND_AFTER_BREAKER; // Trade only with the trend
+input ENUM_TIMEFRAMES  InpTrendTF           = PERIOD_H1; // Trend timeframe
+input int              InpTrendFastEMA      = 50;        // Trend: fast EMA
+input int              InpTrendSlowEMA      = 200;       // Trend: slow EMA
 input group "Execution"
 input ulong            InpMagic             = 20261214;  // Magic number
 input int              InpSlippagePts       = 30;        // Max deviation (points)
@@ -195,8 +218,19 @@ string   g_status          = "starting";
 string   g_lastSignal      = "-";
 string   g_bubbles[];
 int      g_bubbleHead      = 0;
-ulong    g_cacheTicket     = 0;
-double   g_cacheSL0        = 0.0;
+ulong    g_slTicket[];                // initial-SL cache: position ticket ...
+double   g_slValue[];                 // ... and the SL sent with its opening order
+int      g_hTrendFast      = INVALID_HANDLE;
+int      g_hTrendSlow      = INVALID_HANDLE;
+double   g_lossRef         = 0.0;     // equity the daily loss breaker measures from
+double   g_peakEquity      = 0.0;     // equity high-water mark for the kill switch
+bool     g_halted          = false;   // kill switch fired: no more trading
+bool     g_recovery        = false;   // breaker fired today: trend filter on
+int      g_breakerToday    = 0;
+int      g_breakerTotal    = 0;
+bool     g_closeFailWarned = false;
+string   g_gvPeak          = "";
+string   g_gvHalt          = "";
 double   g_ticksPerMinSum  = 0.0;
 int      g_ticksPerMinN    = 0;
 bool     g_warnedOHLC      = false;
@@ -218,7 +252,10 @@ int OnInit()
       InpSessionStartHour < 0 || InpSessionStartHour > 23 ||
       InpSessionEndHour < 0 || InpSessionEndHour > 23 ||
       InpFridayCloseHour > 23 || InpMaxSpreadPrice <= 0.0 ||
-      InpMaxTradesPerDay < 1 || InpDailyLossPct < 0.0 ||
+      InpMaxTradesPerDay < 0 || InpMaxOpenPositions < 0 ||
+      InpDailyLossPct < 0.0 || InpDailyLossPct >= 100.0 ||
+      InpMaxDDPct < 0.0 || InpMaxDDPct >= 100.0 ||
+      InpTrendFastEMA < 1 || InpTrendSlowEMA <= InpTrendFastEMA ||
       InpProfileWidthBars < 1 || InpProfileRows < 10 || InpMaxBubbles < 0)
      {
       Print("OrderFlowAbsorptionEA: invalid inputs");
@@ -240,6 +277,17 @@ int OnInit()
       Print("Failed to create ATR handle, error ", GetLastError());
       return(INIT_FAILED);
      }
+   if(InpTrendFilter != TREND_OFF)
+     {
+      g_hTrendFast = iMA(_Symbol, InpTrendTF, InpTrendFastEMA, 0, MODE_EMA, PRICE_CLOSE);
+      g_hTrendSlow = iMA(_Symbol, InpTrendTF, InpTrendSlowEMA, 0, MODE_EMA, PRICE_CLOSE);
+      if(g_hTrendFast == INVALID_HANDLE || g_hTrendSlow == INVALID_HANDLE)
+        {
+         Print("Failed to create trend EMA handles, error ", GetLastError());
+         return(INIT_FAILED);
+        }
+     }
+   InitRiskState();
 
    g_bin  = MathMax(InpBinSize, SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE));
    g_eps  = _Point * 0.5;
@@ -276,10 +324,23 @@ int OnInit()
 //+------------------------------------------------------------------+
 void OnDeinit(const int reason)
   {
+   if(MQLInfoInteger(MQL_TESTER))
+      PrintFormat("Risk summary: daily loss breaker fired %d time(s) | kill switch %s | peak equity %.2f",
+                  g_breakerTotal, g_halted ? "FIRED" : "not fired", g_peakEquity);
    if(g_hATR != INVALID_HANDLE)
      {
       IndicatorRelease(g_hATR);
       g_hATR = INVALID_HANDLE;
+     }
+   if(g_hTrendFast != INVALID_HANDLE)
+     {
+      IndicatorRelease(g_hTrendFast);
+      g_hTrendFast = INVALID_HANDLE;
+     }
+   if(g_hTrendSlow != INVALID_HANDLE)
+     {
+      IndicatorRelease(g_hTrendSlow);
+      g_hTrendSlow = INVALID_HANDLE;
      }
    ObjectsDeleteAll(0, PFX);
    Comment("");
@@ -288,6 +349,7 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTick()
   {
+   CheckRiskLimits();
    ManagePositions();
 
    datetime t0 = iTime(_Symbol, _Period, 0);
@@ -325,8 +387,15 @@ void ResetState()
    g_status         = "starting";
    g_lastSignal     = "-";
    g_bubbleHead     = 0;
-   g_cacheTicket    = 0;
-   g_cacheSL0       = 0.0;
+   ArrayFree(g_slTicket);
+   ArrayFree(g_slValue);
+   g_lossRef        = 0.0;
+   g_peakEquity     = 0.0;
+   g_halted         = false;
+   g_recovery       = false;
+   g_breakerToday   = 0;
+   g_breakerTotal   = 0;
+   g_closeFailWarned = false;
    g_ticksPerMinSum = 0.0;
    g_ticksPerMinN   = 0;
    g_warnedOHLC     = false;
@@ -346,6 +415,7 @@ void WarmUp()
 
    g_dayStart       = d0;
    g_dayStartEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_lossRef        = g_dayStartEquity;
    RebuildComposite();
 
    MqlTick ticks[];
@@ -398,6 +468,9 @@ void OnNewBar()
      {
       g_dayStart       = d0;
       g_dayStartEquity = AccountInfoDouble(ACCOUNT_EQUITY);
+      g_lossRef        = g_dayStartEquity;   // new day: breaker measures from here
+      g_recovery       = false;              // and the trend filter goes back to normal
+      g_breakerToday   = 0;
       RebuildComposite();
       g_dev.Reset();
       dayBoundary = true;               // composite now contains bar 1: no signal on this bar
@@ -468,7 +541,7 @@ void OnNewBar()
                   signal > 0 ? "BUY" : "SELL", label, volRatio, delta, deltaZ);
       if(g_draw)
          DrawSignal(t1, signal, h, l, atr, label);
-      if(CanOpenNewTrade())
+      if(CanOpenNewTrade() && TrendAllows(signal))
          OpenTrade(signal, h, l, atr, tag);
      }
 
@@ -1030,6 +1103,11 @@ int TradesToday()
 
 bool CanOpenNewTrade()
   {
+   if(g_halted)
+     {
+      g_status = StringFormat("STOPPED: kill switch (%.1f%% drawdown from peak)", InpMaxDDPct);
+      return(false);
+     }
    if(!TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) || !MQLInfoInteger(MQL_TRADE_ALLOWED))
      {
       g_status = "auto-trading disabled";
@@ -1050,9 +1128,9 @@ bool CanOpenNewTrade()
       g_status = "Friday close window";
       return(false);
      }
-   if(CountMyPositions() > 0)
+   if(InpMaxOpenPositions > 0 && CountMyPositions() >= InpMaxOpenPositions)
      {
-      g_status = "signal while already in a position";
+      g_status = "max open positions reached";
       return(false);
      }
    ENUM_ACCOUNT_MARGIN_MODE mm = (ENUM_ACCOUNT_MARGIN_MODE)AccountInfoInteger(ACCOUNT_MARGIN_MODE);
@@ -1068,18 +1146,155 @@ bool CanOpenNewTrade()
                               DoubleToString(InpMaxSpreadPrice, _Digits));
       return(false);
      }
-   if(InpDailyLossPct > 0.0 && g_dayStartEquity > 0.0 &&
-      AccountInfoDouble(ACCOUNT_EQUITY) <= g_dayStartEquity * (1.0 - InpDailyLossPct / 100.0))
-     {
-      g_status = "daily loss limit reached";
-      return(false);
-     }
-   if(TradesToday() >= InpMaxTradesPerDay)
+   if(InpMaxTradesPerDay > 0 && TradesToday() >= InpMaxTradesPerDay)
      {
       g_status = "max trades per day reached";
       return(false);
      }
    return(true);
+  }
+
+//+------------------------------------------------------------------+
+//| Trend on the trend timeframe, closed bar only:                   |
+//| +1 = fast EMA > slow EMA and close > fast EMA, -1 = mirror,      |
+//| 0 = no clear trend (or data not ready).                          |
+//+------------------------------------------------------------------+
+int TrendDir()
+  {
+   if(g_hTrendFast == INVALID_HANDLE || g_hTrendSlow == INVALID_HANDLE)
+      return(0);
+   double f[1], s[1];
+   if(CopyBuffer(g_hTrendFast, 0, 1, 1, f) != 1 || CopyBuffer(g_hTrendSlow, 0, 1, 1, s) != 1)
+      return(0);
+   double c = iClose(_Symbol, InpTrendTF, 1);
+   if(c <= 0.0 || f[0] <= 0.0 || s[0] <= 0.0)
+      return(0);
+   if(f[0] > s[0] && c > f[0])
+      return(1);
+   if(f[0] < s[0] && c < f[0])
+      return(-1);
+   return(0);
+  }
+
+string TrendText(const int t)
+  {
+   if(t > 0)
+      return("UP");
+   if(t < 0)
+      return("DOWN");
+   return("none");
+  }
+
+bool TrendAllows(const int dir)
+  {
+   bool use = (InpTrendFilter == TREND_ALWAYS) ||
+              (InpTrendFilter == TREND_AFTER_BREAKER && g_recovery);
+   if(!use)
+      return(true);
+   int t = TrendDir();
+   if(t == dir)
+      return(true);
+   g_status = StringFormat("%s signal skipped: %s trend is %s", dir > 0 ? "BUY" : "SELL",
+                           EnumToString(InpTrendTF), TrendText(t));
+   PrintFormat("Trend filter: %s", g_status);
+   return(false);
+  }
+
+//+------------------------------------------------------------------+
+//| Risk limits, checked on every tick                               |
+//+------------------------------------------------------------------+
+void InitRiskState()
+  {
+   string key = "OFA." + IntegerToString((long)InpMagic) + "." + _Symbol;
+   g_gvPeak = key + ".peak";
+   g_gvHalt = key + ".halt";
+   if(MQLInfoInteger(MQL_TESTER) || InpResetKillSwitch)
+     {
+      GlobalVariableDel(g_gvPeak);
+      GlobalVariableDel(g_gvHalt);
+     }
+   double eq    = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_peakEquity = eq;
+   if(GlobalVariableCheck(g_gvPeak))
+      g_peakEquity = MathMax(eq, GlobalVariableGet(g_gvPeak));
+   g_halted  = GlobalVariableCheck(g_gvHalt) && GlobalVariableGet(g_gvHalt) > 0.0;
+   g_lossRef = eq;
+   if(g_halted)
+      Print("Kill switch is active from an earlier run: no new trades. Set InpResetKillSwitch = true to clear it.");
+  }
+
+int CloseAllMine(const string why)
+  {
+   int left = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong tk = PositionGetTicket(i);
+      if(tk == 0)
+         continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol ||
+         (ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic)
+         continue;
+      if(!ClosePos(tk, why))
+         left++;
+     }
+   return(left);
+  }
+
+void CheckRiskLimits()
+  {
+   double eq = AccountInfoDouble(ACCOUNT_EQUITY);
+   if(eq <= 0.0)
+      return;
+   if(g_lossRef <= 0.0)
+      g_lossRef = eq;
+   if(eq > g_peakEquity)
+     {
+      g_peakEquity = eq;
+      if(!MQLInfoInteger(MQL_TESTER))
+         GlobalVariableSet(g_gvPeak, g_peakEquity);
+     }
+
+   //--- kill switch: drawdown from the equity peak
+   if(!g_halted && InpMaxDDPct > 0.0 && eq <= g_peakEquity * (1.0 - InpMaxDDPct / 100.0))
+     {
+      g_halted = true;
+      GlobalVariableSet(g_gvHalt, 1.0);
+      PrintFormat("KILL SWITCH: equity %.2f is %.2f%% below peak %.2f. Closing all positions, trading stopped.",
+                  eq, 100.0 * (1.0 - eq / g_peakEquity), g_peakEquity);
+     }
+   if(g_halted)
+     {
+      if(CountMyPositions() > 0 && CloseAllMine("kill switch") > 0 && !g_closeFailWarned)
+        {
+         g_closeFailWarned = true;
+         Print("Kill switch: some positions could not be closed yet, retrying on every tick.");
+        }
+      return;
+     }
+
+   //--- daily loss breaker
+   if(InpDailyLossPct <= 0.0 || eq > g_lossRef * (1.0 - InpDailyLossPct / 100.0))
+      return;
+   if(CountMyPositions() > 0 && CloseAllMine("daily loss breaker") > 0)
+     {
+      if(!g_closeFailWarned)
+        {
+         g_closeFailWarned = true;
+         Print("Daily loss breaker: some positions could not be closed yet, retrying on every tick.");
+        }
+      return;                           // keep the old reference until everything is closed
+     }
+   g_closeFailWarned = false;
+   double after = AccountInfoDouble(ACCOUNT_EQUITY);
+   g_breakerToday++;
+   g_breakerTotal++;
+   g_recovery = (InpTrendFilter == TREND_AFTER_BREAKER || InpTrendFilter == TREND_ALWAYS);
+   PrintFormat("DAILY LOSS BREAKER #%d today: equity %.2f is %.2f%% below %.2f. All positions closed. "
+               "Next trades need the %s trend (now %s).",
+               g_breakerToday, after, 100.0 * (1.0 - after / g_lossRef), g_lossRef,
+               EnumToString(InpTrendTF), TrendText(TrendDir()));
+   g_lossRef = after;                   // the next breaker measures from here
+   g_status  = "daily loss breaker: waiting for a signal with the trend";
   }
 
 //+------------------------------------------------------------------+
@@ -1202,7 +1417,6 @@ void OpenTrade(const int dir, const double h, const double l, const double atr, 
       g_status = "order failed";
       return;
      }
-   g_cacheTicket = 0;
    g_status = StringFormat("opened %s %.2f lots | SL %s | TP %s (%.2fR)", buy ? "BUY" : "SELL", lots,
                            DoubleToString(sl, _Digits), DoubleToString(tp, _Digits),
                            MathAbs(tp - entry) / risk);
@@ -1213,8 +1427,10 @@ void OpenTrade(const int dir, const double h, const double l, const double atr, 
 //+------------------------------------------------------------------+
 double InitialSL(const ulong posTicket)
   {
-   if(posTicket == g_cacheTicket)
-      return(g_cacheSL0);
+   int n = ArraySize(g_slTicket);
+   for(int i = 0; i < n; i++)
+      if(g_slTicket[i] == posTicket)
+         return(g_slValue[i]);
    if(!PositionSelectByTicket(posTicket))
       return(0.0);
    ulong  id  = (ulong)PositionGetInteger(POSITION_IDENTIFIER);
@@ -1223,8 +1439,17 @@ double InitialSL(const ulong posTicket)
       sl0 = HistoryOrderGetDouble(id, ORDER_SL);
    if(sl0 <= 0.0)
       sl0 = PositionGetDouble(POSITION_SL);
-   g_cacheTicket = posTicket;
-   g_cacheSL0    = sl0;
+   if(n >= 256)
+     {
+      //--- old entries belong to closed positions: start over
+      ArrayFree(g_slTicket);
+      ArrayFree(g_slValue);
+      n = 0;
+     }
+   ArrayResize(g_slTicket, n + 1, 32);
+   ArrayResize(g_slValue, n + 1, 32);
+   g_slTicket[n] = posTicket;
+   g_slValue[n]  = sl0;
    return(sl0);
   }
 
@@ -1497,14 +1722,26 @@ void UpdateDashboard()
    if(g_flowMode == 2)
       src = "PROXY: tick count + tick rule (no real volume on this symbol)";
 
-   string s = "OrderFlow Absorption EA v1.00\n";
+   string s = "OrderFlow Absorption EA v1.10\n";
    s += "Flow source: " + src + "\n";
    s += StringFormat("Last bar: volume %.0f (x%.2f avg) | delta %+.0f (z %+.2f)\n",
                      g_lastVol, g_lastVolRatio, g_lastDelta, g_lastDeltaZ);
    s += StringFormat("POC %s | VAH %s | VAL %s | HVN %d\n",
                      DoubleToString(g_poc, _Digits), DoubleToString(g_vah, _Digits),
                      DoubleToString(g_val, _Digits), g_hvnCount);
-   s += StringFormat("Trades today %d/%d | %s\n", TradesToday(), InpMaxTradesPerDay, g_status);
+   double eq = AccountInfoDouble(ACCOUNT_EQUITY);
+   s += StringFormat("Trades today %d%s | open %d | %s\n", TradesToday(),
+                     InpMaxTradesPerDay > 0 ? "/" + IntegerToString(InpMaxTradesPerDay) : "",
+                     CountMyPositions(), g_status);
+   s += StringFormat("Day P/L %+.2f%% (breaker -%.1f%%, fired %d today) | DD from peak %.2f%% (stop at %.1f%%)\n",
+                     g_dayStartEquity > 0.0 ? 100.0 * (eq / g_dayStartEquity - 1.0) : 0.0,
+                     InpDailyLossPct, g_breakerToday,
+                     g_peakEquity > 0.0 ? 100.0 * (1.0 - eq / g_peakEquity) : 0.0, InpMaxDDPct);
+   bool trendOn = (InpTrendFilter == TREND_ALWAYS) || (InpTrendFilter == TREND_AFTER_BREAKER && g_recovery);
+   s += StringFormat("Trend %s: %s%s\n", EnumToString(InpTrendTF), TrendText(TrendDir()),
+                     trendOn ? " | trend filter ON" : "");
+   if(g_halted)
+      s += "KILL SWITCH ACTIVE: trading stopped\n";
    s += "Last signal: " + g_lastSignal;
    Comment(s);
   }
